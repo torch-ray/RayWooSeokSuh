@@ -1,0 +1,35 @@
+---
+title: "Understanding the code is the bottleneck"
+subtitle: "Turning AI-generated changes into code I can stand behind."
+date: 2026-09-27
+category: ai
+tags: [ai, code-review, explain-diff]
+---
+
+AI coding tools have made it much easier for me to produce code. A first pass that might have taken days can appear in hours. Refactors I would have postponed now feel approachable. But as the volume of code went up, I found myself waiting on a different part of the process: understanding and reviewing what had been produced.
+
+### When the diff grows faster than I can read
+
+At first, the extra output felt like a straightforward productivity gain. Then the diffs got harder to keep up with. A change might span several files, and understanding how those files fit together takes real concentration. Eventually, I caught myself accepting parts I had only skimmed because the tests passed and the visible behavior looked right.
+
+Code review exposed the gap. A question on my own PR would send me back through the implementation to reconstruct why a change was made. Sometimes I could not immediately explain what happened in a particular branch. I had submitted the code without fully understanding it. The fact that an AI wrote it did not make me any less responsible for it.
+
+### A new limit on productivity
+
+I doubt this pressure is unique to me. When code arrives faster than a developer can read and judge it, review time becomes scarce. It gets tempting to treat a passing test suite as proof that every decision in the diff has been understood. Tests are useful evidence, but they do not answer every question a reviewer might ask about intent, behavior, or edge cases.
+
+### Using Explain Diff to find the gaps
+
+I have been using Geoffrey Litt's [Explain Diff](https://gist.github.com/geoffreylitt/a29df1b5f9865506e8952488eac3d524) to slow down at the right point. It asks for more than a file-by-file summary. It starts with the surrounding system, introduces the core idea with small examples, and then walks through how the code implements that idea. A quiz at the end checks whether the explanation actually stuck. The original gist provides versions that produce an HTML page or a Notion page.
+
+The most useful result is discovering where my confidence was misplaced. A diff can look sensible until I try to answer: What did the old code do? Why is this approach needed? What changes if this condition is removed? When I cannot answer, I know where to return to the code. The explanation gives me a map; I still have to verify it against the implementation.
+
+### Making it my code
+
+An AI-generated explanation does not complete the review. I still need to check its claims and inspect the important edge cases myself. Explain Diff helps me reach that point by making the missing parts of my understanding visible before a teammate has to find them for me.
+
+As AI makes it easier to produce more code, the developer's job does not end at accepting the output. I need to understand the change, explain its reasoning, and be willing to take responsibility for it. The measure of productivity that matters to me now is how quickly and accurately I can make that change *my code*.
+
+### References
+
+- Geoffrey Litt, [Explain Diff](https://gist.github.com/geoffreylitt/a29df1b5f9865506e8952488eac3d524).
