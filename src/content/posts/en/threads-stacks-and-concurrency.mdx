@@ -1,0 +1,54 @@
+---
+title: "Threads, stacks, and the cost of waiting"
+subtitle: "The operating system foundations of Swift Concurrency."
+date: 2026-11-04
+category: cs
+tags: [swift, concurrency, threads]
+---
+
+Swift Concurrency lets a task pause while the thread that was running it goes on to do other work. To see why that matters, it helps to know what a thread carries with it and what happens when it has to wait. This first article in the series starts with process memory and threads. Later articles will build on those ideas to explain Swift's concurrency model.
+
+Think of scrolling through a photo feed. As new cells come into view, the app requests photos over the network, decodes the responses, and updates the screen. A slow request should leave an empty cell for a little longer. It shouldn't make the whole feed stop scrolling.
+
+### What threads share
+
+A useful way to picture process memory is to divide it into code, data, heap, and stack. The code area holds machine instructions. The data area holds things such as global and static data. The heap provides memory for objects and other storage allocated at runtime, including a cache for downloaded images. The stack supports function calls that are in progress.
+
+Threads in the same process share an address space. They can execute the same instructions and refer to the same cache. Adding a thread doesn't create another copy of the heap, though the heap can still grow as the app caches more photos. What each thread needs for itself is a stack to keep track of its own calls.
+
+### Why every thread needs a stack
+
+Suppose an image decoder calls a function to read pixels. When that function returns, decoding picks up where it left off. When decoding finishes, control returns to whoever called the decoder. The most recent call returns first. That's the last in, first out behavior of a stack.
+
+A **stack frame** is the space used to hold information for a function call, such as saved registers or some local data. The exact layout depends on the calling convention and compiler optimizations. The **call stack** records calls that haven't returned yet. In a debugger, it tells you how execution reached the function you're looking at.
+
+One thread might be decoding an image while another updates the screen. Each has its own calls to return to, so each OS thread has its own user space stack. Those stacks still belong to the same process address space.
+
+The main thread has a stack just like any other. What makes it special in an iOS app is the work it handles: user input and UI updates. If it spends too long decoding an image, it can't handle the next scroll event in time. Moving decoding off the main thread can make the app feel more responsive even if the decoding itself takes just as long.
+
+### What adding threads costs
+
+Imagine giving every photo request its own thread and blocking that thread until the response arrives. A blocked thread doesn't keep using the CPU, but its stack and the operating system's bookkeeping still have to be maintained. If each thread reserves roughly the same stack space, the total reservation grows with the thread count. Reserving that address space doesn't mean it all immediately occupies physical memory.
+
+When many requests finish around the same time, many threads can become runnable again. To switch a core from one thread to another, the operating system saves state such as registers and the stack pointer, then restores the next thread's state. This is a **context switch**. It doesn't copy the entire stack, but frequent switching adds overhead.
+
+Shared memory brings a separate problem. Imagine two threads each finishing a photo and incrementing the same completion counter. If both read zero before either writes, both may write one. Two photos are ready, yet the counter can show only one. Each thread has its own call stack, but both are modifying the same counter.
+
+A **data race** can occur when threads access the same memory without proper synchronization and at least one access is a write. The counter illustrates how an update can be lost; it doesn't predict all possible outcomes of a data race. Shared mutable state needs a rule for who can access it and when.
+
+### Waiting for a result
+
+With a synchronous call, the caller continues after the function returns. A cached photo might be ready immediately. If the function blocks waiting for the network, the operating system can run another thread, but the blocked thread can't take on other work.
+
+A callback based API can start the request and return, then deliver the result through a callback when it arrives. The caller can do something else in the meantime. Which thread runs the callback depends on the API. When the caller can continue and which thread the OS schedules are two separate questions.
+
+Swift's `await` preserves the order that matters: the app needs the image before it can display it. If the task suspends while waiting, Swift keeps the state needed to resume it, and the thread can run other work. The task may later resume on a different thread.
+
+That raises the question for the next article: if each thread has its own call stack, how can Swift pick up a suspended task on another thread? We'll take a closer look at what a `Task` represents and follow what happens as it runs, suspends, and resumes.
+
+### References
+
+- Apple, [Thread Management](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/Multithreading/CreatingThreads/CreatingThreads.html)
+- Apple, [Stack Overflows](https://developer.apple.com/library/archive/documentation/Security/Conceptual/SecureCodingGuide/Articles/BufferOverflows.html)
+- Apple, [Swift concurrency: Behind the scenes](https://developer.apple.com/videos/play/wwdc2021/10254/)
+- Swift, [The Swift Programming Language — Concurrency](https://docs.swift.org/swift-book/LanguageGuide/Concurrency.html)
