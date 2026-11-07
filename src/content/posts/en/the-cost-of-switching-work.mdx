@@ -1,0 +1,53 @@
+---
+title: "The cost of switching work"
+subtitle: "From CPU context switches to Swift's cooperative thread pool."
+date: 2026-11-07
+category: cs
+tags: [swift, concurrency, threads]
+---
+
+The [first article in this series](https://www.wooseok.dev/posts/threads-stacks-and-concurrency/) looked at how each thread has its own stack while sharing a process's memory. This time, let's look at the CPU that actually runs those threads. An app can have dozens of threads without all of them executing at once. They share limited hardware resources, and switching between them takes work.
+
+### Threads don't add hardware
+
+A CPU core is physical hardware that executes instructions. An OS thread is a unit of execution managed by the operating system, with an instruction position, register state, and stack associated with it. Creating another thread doesn't add another execution engine. It runs when the OS schedules it on the available hardware.
+
+The hardware threads listed in CPU specifications mean something different. With simultaneous multithreading, or SMT, one physical core can maintain multiple architectural states and execute instructions from multiple threads. The OS sees logical processors, but they share resources such as execution units and parts of the cache. Twice as many hardware threads doesn't mean twice the performance for every workload. Software can create far more OS threads than the hardware has logical processors.
+
+This also helps distinguish **concurrency** from **parallelism**. Concurrent work can make progress by taking turns on a single execution resource. Parallel work executes at the same time. A photo feed that responds to input while downloads are in progress uses concurrency. Decoding different photos on separate cores at the same instant also uses parallelism.
+
+### What a context switch preserves
+
+To resume a thread, the OS needs its execution context: information such as the next instruction to execute, register values, and the stack pointer. An OS thread context switch saves the outgoing state and restores the incoming state. It doesn't copy the entire stack. The stack remains in memory, ready for execution to return to it.
+
+The costs can be considered from four angles. The most direct is **saving and restoring execution state**. Instructions spent preserving registers and loading another thread's state aren't advancing the app's own calculation. The details depend on the processor and operating system.
+
+There is also **kernel scheduling work**. The OS tracks whether threads are waiting or runnable and selects the next thread using factors such as priority and CPU availability. When many threads compete for execution time, a runnable thread can also face a delay before it runs again.
+
+A third cost concerns **rebuilding the instruction flow**. Modern CPUs overlap instruction processing and predict where execution will go. After a switch, the CPU must fetch and execute a different stream of instructions. Prediction state that helped the previous stream may be less useful for the next one. The effect varies with the hardware and workload.
+
+Finally, **cache and address translation locality** can suffer. A thread may need instructions or data that aren't in the nearby caches, particularly if it resumes on another core. The TLB caches virtual-to-physical address translations. A switch doesn't automatically flush every cache or TLB entry: threads in the same process share an address space, and the consequences depend on the architecture and what is being switched.
+
+These costs don't make multithreading undesirable. Independent work can benefit greatly from multiple cores. But when many threads run briefly, wait, and become runnable again, managing execution can take an increasing share of the time.
+
+### How blocking can multiply threads in GCD
+
+Grand Central Dispatch removes much of the burden of creating and managing threads. Developers submit work to queues, and the system arranges execution. A queue isn't permanently paired with a single thread.
+
+Blocking introduces a problem. If a work item occupies a thread while waiting for another result, GCD can bring up another thread to keep pending work moving. If those work items block too, the thread count can grow substantially. This is **thread explosion**. It isn't an inevitable consequence of using GCD, but it can arise when dependencies between work items are handled by blocking threads.
+
+### Keeping a task waiting without tying up its thread
+
+Swift Concurrency lets a thread run other work while a task waits for a result. In the **cooperative thread pool**, a task that suspends preserves the state needed to resume, leaving the thread available for another ready task. Switching work on that thread doesn't require the OS to select a different thread and replace its context each time. The number of waiting tasks therefore doesn't have to determine how many threads are kept waiting.
+
+Cooperation also places a responsibility on the work running in the pool. Blocking a thread while waiting for future work undermines this model. Marking a function `async` doesn't transform its blocking calls. A long calculation continues to occupy a thread while it runs. OS preemption and thread context switches still exist.
+
+What changes is the way waiting is represented. GCD may need additional threads to keep progressing when existing workers block. Swift Concurrency can preserve suspended work and give ready work to available threads. In the next article, let's look more closely at what a `Task` represents and follow its suspension and resumption.
+
+### References
+
+- Apple, [Swift concurrency: Behind the scenes](https://developer.apple.com/videos/play/wwdc2021/10254/)
+- Swift, [Data Race Safety — Forward Progress](https://www.swift.org/migration/documentation/swift-6-concurrency-migration-guide/dataracesafety/)
+- Intel, [Hyper-Threading Technology](https://edc.intel.com/content/www/us/en/design/ipla/software-development-platforms/client/platforms/alder-lake-desktop/12th-generation-intel-core-processors-datasheet-volume-1-of-2/004/intel-hyper-threading-technology/)
+- Microsoft, [Context Switches](https://learn.microsoft.com/en-us/windows/win32/procthread/context-switches)
+- Linux Kernel Documentation, [Page Tables](https://cdn.kernel.org/doc/html/latest/mm/page_tables.html)
