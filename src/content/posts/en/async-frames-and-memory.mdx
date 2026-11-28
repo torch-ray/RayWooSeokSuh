@@ -1,0 +1,65 @@
+---
+title: "Where does a suspended function keep its state?"
+subtitle: "Understanding async/await through async frames and memory lifetimes."
+date: 2026-11-28
+category: cs
+tags: [swift, concurrency, threads, memory]
+---
+
+The [previous article](https://www.wooseok.dev/posts/the-cost-of-switching-work/) explored how Swift Concurrency lets a thread run other work while a task waits. But a function needs to remember things: arguments, intermediate results, and where to continue. If its thread moves on to something else, where does that information stay? This third article in the series follows `async` and `await` through their memory model.
+
+### State that outlives the current stack
+
+A synchronous function runs within a thread's call stack. Calls build up execution state, and returns take execution back to earlier calls. Even when a synchronous network operation blocks the thread, that call chain remains available. When the response arrives, the thread continues from its preserved state.
+
+An asynchronous function can give up its thread while waiting. That thread can then run other functions and use its stack for other work. The suspended function therefore needs somewhere to keep its state independently of that particular thread's stack.
+
+Swift uses **async frames** for this. Apple's implementation explanation places information that must survive suspension in async frames on the heap. Temporary state that doesn't need to survive a suspension can still use the ordinary stack or registers. The important distinction is that the state needed later isn't tied to the lifetime of the thread's current stack frames.
+
+Suppose a task chooses a thumbnail size, downloads a photo, and then resizes it. The chosen size must survive the download. A temporary value used only to construct the request address may not need to. The compiler analyzes the function's control flow and value usage to manage the required state; optimization affects the actual storage.
+
+This isn't a full backup of the thread's stack every time execution reaches `await`. The compiler prepares asynchronous functions for suspension and resumption. It arranges for the necessary state to exist separately, rather than copying every local variable or the whole function at each wait.
+
+### Remembering where to continue
+
+Keeping values is only half the job. Remembering the thumbnail size doesn't tell execution whether it should start the download or process the photo that just arrived. It also needs a continuation point.
+
+Conceptually, the compiler divides the function into executable portions around possible suspension points and connects them to the state they need. A **continuation** represents the remaining execution to carry out. State and the place to resume work together.
+
+Nested calls need this relationship too. A feed refresh might await thumbnail generation, which awaits a download. If the innermost operation suspends, its callers need enough state to continue afterward. Connections between async frames preserve that logical call flow separately from the currently executing thread's physical call stack.
+
+A `Task` and an async function are also different things. One task can call several async functions in sequence. An async call doesn't automatically create a new task. Multiple async call frames can support one task's execution, with an outer function continuing when its inner call completes.
+
+### Resuming doesn't mean returning to the same thread
+
+When the download finishes, the suspended work becomes eligible to continue. Being ready isn't the same as executing immediately: resumption is subject to scheduling, and an actor-isolated function must follow its actor's execution rules. Heap storage doesn't grant permission to resume on any arbitrary thread at any arbitrary time.
+
+It does remove the need to depend on the original thread's stack. The function can continue with its preserved state even if a different thread runs it. This is why assumptions about thread-local storage or locks that must be acquired and released on the same thread don't safely carry across suspension points.
+
+Not every `await` actually suspends or changes threads. A result may be available without suspension. And ordinary synchronous execution still uses the OS stack: an async function can call a synchronous image-processing routine that occupies its thread until the calculation finishes. Being inside an `async` function doesn't automatically suspend that calculation.
+
+### Waiting work still occupies memory
+
+Suspension reduces the need to keep a thread and its stack waiting for each operation. It doesn't eliminate the memory occupied by the operation itself. Async frames and task bookkeeping take space, and references kept in that state may keep other objects alive. Many suspended tasks holding large data can consume substantial memory even with a small number of threads.
+
+For example, a task might hold an original image while waiting for another result, then use that image afterward. The image must remain available while needed. Exact lifetimes depend on ownership, usage, and optimization, but suspension alone doesn't release necessary data. When investigating memory use, ask what suspended tasks are holding as well as what running tasks are doing.
+
+Cancellation doesn't immediately discard this state either. Swift cancellation is cooperative: the task or an API it calls must respond and reach an exit path. Objects and execution state may remain necessary until then. Requesting cancellation and finishing a task are different events.
+
+Heap storage also doesn't automatically imply a data race. The runtime doesn't execute a single task itself on multiple threads at once. Storing its frame on the heap doesn't by itself create competing accesses. Separate tasks that refer to the same mutable object still need to protect that object's state.
+
+There is another distinction to keep in mind. Preserving a function's own values doesn't freeze the world around it. A user can select a different photo while a request is pending. When the function resumes, its saved request information may still refer to the earlier selection. Even on an actor, other work may change state while a task is suspended. Conditions checked before waiting may need to be checked again afterward.
+
+### The allocator is part of the design
+
+Preserving asynchronous state has allocation and management costs, but one async frame doesn't necessarily mean a fresh general-purpose heap allocation. Swift's runtime uses a task-associated allocator and can manage allocations with a stack discipline. Here, “stack” describes allocation and release order. It doesn't mean the suspended state has been tied back to the OS thread's execution stack. Layout and allocation counts depend on the implementation and optimization.
+
+A function can leave its thread because the state needed to continue can live independently of that thread. The thread runs other work; the suspended function keeps the values and continuation it needs. When you read `await`, picture both lifetimes: the function's progress may pause while the thread's work continues.
+
+### References
+
+- Apple, [Swift concurrency: Behind the scenes](https://developer.apple.com/videos/play/wwdc2021/10254/)
+- Swift Evolution, [SE-0296: Async/await](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0296-async-await.md)
+- Swift Evolution, [SE-0304: Structured Concurrency](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0304-structured-concurrency.md)
+- Swift Runtime, [AsyncContext and Task ABI definitions](https://github.com/swiftlang/swift/blob/main/include/swift/ABI/Task.h)
+- Swift Runtime, [Task-associated memory allocation](https://github.com/swiftlang/swift/blob/main/stdlib/public/Concurrency/TaskAlloc.cpp)
