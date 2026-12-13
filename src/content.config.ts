@@ -1,11 +1,12 @@
 import { defineCollection, z } from 'astro:content';
 import { glob } from 'astro/loaders';
 
-export const CATEGORIES = ['ios', 'ai', 'cs', 'career', 'notes'] as const;
+export const CATEGORIES = ['ios', 'security', 'ai', 'cs', 'career', 'notes'] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export const CATEGORY_LABELS: Record<Category, string> = {
   ios: 'iOS',
+  security: 'Security',
   ai: 'AI',
   cs: 'CS',
   career: 'Career',

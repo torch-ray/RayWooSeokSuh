@@ -1,0 +1,53 @@
+---
+title: "Code signing seals the bundle, not your data"
+subtitle: "The two directories of an iOS app, and what the signature actually protects."
+date: 2026-12-13
+category: security
+tags: [ios, security, masvs, sandbox, code-signing]
+---
+
+This is the first article in a series working through the iOS sections of the OWASP MASTG. Most security checks come down to two questions: where does this data end up, and who can change this code? So before anything else, it's worth mapping the ground those questions are asked about. When an iOS app is installed, it's split across two directories, and code signing seals only one of them. Much of app security is about the other one.
+
+### Two directories, opposite rules
+
+On install, the `.app` bundle — the executable plus its resources — lands under `/private/var/containers/Bundle/Application/<UUID>/`. Everything the app writes while it runs goes somewhere else entirely: `/private/var/mobile/Containers/Data/Application/<UUID>/`. These are the bundle directory and the data directory (the data container). The two UUIDs differ and are assigned randomly at install time, so you can't tell which folder belongs to which app just by browsing the file system. Apple also warns that container paths can change, which is why you ask `FileManager` for them every time instead of storing absolute paths.
+
+The two directories behave in opposite ways. The bundle is read-only at runtime and isn't backed up; it's a distribution artifact that a reinstall restores exactly. The data container is the app's to write as it pleases:
+
+- `Documents/` holds user-created content. It's backed up by default and, depending on configuration, may show up in the Files app.
+- `Library/Application Support/` holds persistent files the app needs, like databases. Also backed up.
+- `Library/Caches/` and `tmp/` hold files that can be regenerated. They aren't backed up, and the OS may purge them when storage runs low.
+- `Library/Preferences/` holds whatever you saved with `UserDefaults`, as a plain plist named `<bundle ID>.plist`.
+
+What keeps other apps out of all this is the sandbox. Every third-party app runs as the unprivileged `mobile` user, can't reach files outside its own container, and talks to the rest of the system only through services iOS explicitly provides. Users can't browse the iOS file system either. On a healthy device, app A never reads app B's preferences plist.
+
+### What the signature seals
+
+iOS requires all executable code to be signed with an Apple-issued certificate. The signature embedded in the app executable contains a CodeDirectory that hashes the executable's code pages. The bundle's other resources are sealed by hash in `_CodeSignature/CodeResources`. Nested code — frameworks, app extensions — carries its own signature. Entitlements, which declare what the app is allowed to do, live inside the signature too, so they can't be edited after the fact. At runtime, executable memory pages are checked against the signature as they're loaded.
+
+Dynamic libraries get especially strict treatment. Whether loaded at launch or through `dlopen()` later, a library must be either an Apple-signed platform library or signed with the same Team ID as the main executable. Even then, a library copied into the data container after install won't load, because it wasn't signed and installed as part of the bundle. In practice, an App Store app has no supported way to introduce new native code at runtime. Static libraries are a different case: they're linked into the executable at build time, so the executable's signature already covers them.
+
+### Where the seal stops
+
+That draws a clear line. The signature guarantees that what's in the bundle directory — code, resources, entitlements — hasn't changed since install. The data container is outside it. It's written at runtime, so there was never anything to seal. Picture an app that stores `isPremium = true` in its preferences plist. If someone edits that file, the signature notices nothing. Code signing answers "is this the original code?", not "is this data what the app wrote?" There's also the route of modifying the bundle and re-signing it with a different certificate — repackaging — which I'll come back to in a later article on integrity checks.
+
+### What guards the data container
+
+The first layer is the sandbox: other apps can't get in. The second is Data Protection, which encrypts files. Third-party app data that isn't assigned a class explicitly defaults to `NSFileProtectionCompleteUntilFirstUserAuthentication`. Files stay unreadable after a reboot until the user unlocks the device once. After that first unlock, the class key stays in memory even when the device locks again, so anyone with file system access can read the files in the clear.
+
+Both layers assume the device itself is intact. On a jailbroken device, SSH or a file browser opens every app's container. And whatever sits in backed-up locations like `Documents/` and `Library/` can leave the device altogether.
+
+### Seeing it for yourself
+
+On the simulator, `xcrun simctl get_app_container booted <bundle ID> data` prints the data container path. Save a value with `UserDefaults`, open the plist under `Library/Preferences/`, and there it is. On a real device, Xcode's Devices and Simulators window can download the container, but only for debug builds. Keep in mind that the simulator doesn't enforce code signing and sandboxing the way a device does. Use it to see what ends up where, not to test the boundaries themselves.
+
+That's why the MASTG bothers to document the data directory layout at all. The signature guards the bundle; the OS guards the rest of the device. What sits between them — the data container — is the developer's responsibility. Next time, we'll open it up and look at what `UserDefaults`, plain files, and databases actually leave behind.
+
+### References
+
+- OWASP MASTG, [MASTG-KNOW-0108: App Sandbox Directories](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0108/)
+- OWASP MASTG, [MASTG-KNOW-0058: App Signing](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-CODE/MASTG-KNOW-0058/)
+- Apple, [App code signing process in iOS and iPadOS](https://support.apple.com/guide/security/app-code-signing-process-sec7c917bf14/web)
+- Apple, [Security of runtime process in iOS and iPadOS](https://support.apple.com/guide/security/security-of-runtime-process-sec15bfe098e/web)
+- Apple, [Data Protection classes](https://support.apple.com/guide/security/data-protection-classes-secb010e978a/web)
+- Apple, [File System Programming Guide](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html)

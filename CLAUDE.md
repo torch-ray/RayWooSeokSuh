@@ -68,7 +68,7 @@ Two data sources, everything else is derived:
 - **`/` (home)** = left sidebar (identity facts) + right "Writing" list (recent **5**) + a **"Browse by topic"** row (categories that have posts, with counts) . When >5 posts exist a **"View all writing →"** links to `/writing/`.
 - **`/writing/`** = full post list, no sidebar. **`/about/`** = long-form, English only.
 - **i18n**: English is default (no path prefix). Korean lives under **`/ko/...`**. There is **no auto-detect** — language changes only via the **`LangToggle`** (a per-page control). About/404/Sidebar/Nav stay English; only the writing surfaces + post bodies are bilingual.
-- **Categories**: `ios · ai · cs · career · notes` (schema enum). Labels: iOS, AI, CS, Career, Notes. Empty categories are hidden from "Browse by topic".
+- **Categories**: `ios · security · ai · cs · career · notes` (schema enum). Labels: iOS, Security, AI, CS, Career, Notes. Empty categories are hidden from "Browse by topic".
 - **Wordmark** is `rs` (top-left, links home). Site name in `<title>`/OG is `Ray Suh`. Favicon is `rs`.
 - **No visitor counter** — deliberate decision (not the modern norm; would read as inflated on a small blog). Do not add one without the owner asking. Page views live only in Vercel Web Analytics (dashboard-only; not shown on-site; cannot be reconstructed retroactively).
 

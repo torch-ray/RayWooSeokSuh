@@ -1,0 +1,36 @@
+---
+title: "서명은 번들만 봉인한다"
+subtitle: "iOS 앱의 두 디렉터리와 코드 서명이 지키는 범위."
+date: 2026-12-13
+category: security
+tags: [ios, security, masvs, sandbox, code-signing]
+---
+
+OWASP MASTG의 iOS 항목을 따라가는 시리즈를 시작한다. 보안 점검 항목은 대부분 "이 데이터가 어디에 남는가", "이 코드를 누가 바꿀 수 있는가"를 묻는다. 그러니 첫 글은 그 질문의 무대부터 정리한다. iOS 앱은 설치되는 순간 두 개의 디렉터리로 나뉜다. 코드 서명은 그중 하나만 봉인한다. 앱 보안을 공부한다는 것은 결국 서명이 지켜주지 않는 나머지 하나를 다루는 일이다.
+
+먼저 두 디렉터리를 보자. 앱을 설치하면 실행 파일과 리소스가 담긴 `.app` 번들은 `/private/var/containers/Bundle/Application/<UUID>/` 아래에 놓인다. 앱이 실행 중에 쓰는 데이터는 `/private/var/mobile/Containers/Data/Application/<UUID>/`라는 별도 위치에 쌓인다. 앞의 것을 번들 디렉터리, 뒤의 것을 데이터 디렉터리(데이터 컨테이너)라고 부른다. 두 UUID는 서로 다르고, 설치 시점에 무작위로 정해진다. 그래서 파일 시스템을 둘러보는 것만으로는 어느 폴더가 어느 앱인지 바로 알 수 없다. Apple도 컨테이너 경로가 바뀔 수 있으니 절대 경로를 저장하지 말고 `FileManager` API로 매번 얻으라고 안내한다.
+
+두 디렉터리는 성격이 정반대다. 번들 디렉터리는 런타임에 쓸 수 없다. 백업에도 포함되지 않는다. 앱을 다시 설치하면 똑같이 복원되는 배포물이기 때문이다. 데이터 디렉터리는 앱이 마음대로 쓰라고 내어준 공간이다. `Documents/`는 사용자가 만든 콘텐츠를 두는 곳으로, 기본적으로 백업된다. 설정에 따라 파일 앱에서 보이기도 한다. `Library/Application Support/`에는 데이터베이스처럼 앱 실행에 필요한 영구 파일이 들어가고, 역시 백업된다. `Library/Caches/`와 `tmp/`는 다시 만들 수 있는 파일을 위한 곳이라 백업되지 않는다. 저장 공간이 부족하면 OS가 지울 수도 있다. `Library/Preferences/`에는 `UserDefaults`로 저장한 값이 `<번들 ID>.plist`라는 평문 plist로 남는다.
+
+이 공간을 다른 앱이 들여다볼 수 없게 막는 것이 샌드박스다. iOS의 서드파티 앱은 모두 권한 없는 `mobile` 사용자로 실행된다. 각 앱은 자기 컨테이너 밖의 파일에 직접 접근할 수 없고, OS가 명시적으로 제공하는 서비스를 통해서만 바깥과 상호작용한다. 사용자도 iOS 파일 시스템을 직접 탐색할 수 없다. 앱 A가 앱 B의 `Preferences` plist를 읽는 일은 정상적인 기기에서는 일어나지 않는다.
+
+이제 코드 서명이 무엇을 봉인하는지 보자. iOS는 실행되는 모든 코드에 Apple이 발급한 인증서로 서명할 것을 강제한다. 앱 실행 파일에 내장된 서명에는 CodeDirectory라는 구조가 있고, 여기에 실행 코드 페이지들의 해시가 담긴다. 번들의 나머지 리소스는 `_CodeSignature/CodeResources`에 해시로 봉인된다. 프레임워크나 앱 익스텐션처럼 번들 안에 중첩된 코드는 각자 따로 서명된다. 앱이 가진 권한을 선언하는 entitlements도 서명 안에 들어 있어 사후에 고칠 수 없다. 런타임에는 실행 가능한 메모리 페이지가 로드될 때마다 서명 검사를 거친다.
+
+이 구조는 동적 라이브러리를 로드할 때 특히 엄격하다. 앱 시작 시점이든 런타임의 `dlopen()`이든, 프로세스가 로드하는 동적 라이브러리는 Apple이 서명한 플랫폼 라이브러리이거나 메인 실행 파일과 같은 Team ID로 서명된 것이어야 한다. 같은 Team ID로 서명했더라도 설치 이후 데이터 컨테이너에 복사해 넣은 라이브러리는 로드가 막힌다. 그 라이브러리는 설치 때 번들의 일부로 함께 서명된 코드가 아니기 때문이다. 결과적으로 App Store 앱이 런타임에 새로운 네이티브 코드를 들여올 공식적인 방법은 없다. 정적 라이브러리는 빌드할 때 실행 파일에 링크되므로 실행 파일의 서명이 함께 덮는다.
+
+여기까지 오면 경계선이 분명해진다. 서명은 번들 디렉터리의 내용, 곧 코드와 리소스와 권한 선언이 설치 이후 바뀌지 않았음을 보장한다. 하지만 데이터 디렉터리는 서명의 대상이 아니다. 앱이 런타임에 쓰는 파일이니 처음부터 봉인할 수가 없다. `Preferences` plist에 `isPremium = true`를 적어 두는 앱이 있다고 하자. 누군가 그 파일을 고쳐도 서명은 아무것도 알아채지 못한다. 서명이 지키는 것은 "이 코드가 원래 그 코드인가"이지 "이 데이터가 앱이 쓴 그대로인가"가 아니다. 물론 번들을 고친 뒤 다른 인증서로 다시 서명하는 재서명(repackaging)이라는 우회로도 있다. 이 이야기는 무결성 검사를 다루는 글에서 따로 살펴본다.
+
+그렇다면 데이터 디렉터리는 누가 지키나. 일차적으로는 앞에서 본 샌드박스다. 다른 앱은 이 공간에 들어올 수 없다. 여기에 Data Protection이 파일을 암호화한다. 별도로 지정하지 않은 서드파티 앱 데이터는 기본적으로 `NSFileProtectionCompleteUntilFirstUserAuthentication` 클래스로 보호된다. 재부팅 후 사용자가 처음 잠금을 풀기 전까지는 파일을 읽을 수 없다는 뜻이다. 반대로 말하면 한 번 잠금이 풀린 뒤에는 기기를 다시 잠가도 키가 메모리에 남는다. 파일 시스템에 접근할 수 있는 누구에게나 평문으로 읽힌다. 그리고 이 두 겹의 방어 모두 기기가 정상 상태라는 전제 위에 서 있다. 탈옥된 기기에서는 SSH나 파일 탐색 앱으로 모든 앱의 컨테이너를 그대로 열어볼 수 있다. 백업에 포함되는 `Documents/`와 `Library/`의 내용은 기기 밖으로 나가기도 한다.
+
+이 경계는 직접 확인해 볼 수 있다. 시뮬레이터에서는 `xcrun simctl get_app_container booted <번들 ID> data`로 데이터 컨테이너 경로를 얻을 수 있다. `UserDefaults`에 값을 하나 저장한 뒤 `Library/Preferences/`의 plist를 열어 보면 그 값이 그대로 보인다. 실제 기기에서는 디버그 빌드에 한해 Xcode의 Devices and Simulators 창에서 컨테이너를 내려받을 수 있다. 다만 시뮬레이터는 실제 기기와 같은 서명 강제와 샌드박스가 적용된 환경이 아니다. 그러니 "어디에 무엇이 남는가"를 보는 용도로만 쓰는 편이 좋다.
+
+MASTG가 데이터 디렉터리 구조를 굳이 따로 정리해 두는 이유가 여기 있다. 번들은 서명이 지키고, 사용자 기기의 나머지는 OS가 지킨다. 개발자가 책임져야 하는 영역은 그 사이에 있는 데이터 컨테이너다. 다음 글에서는 그 안을 하나씩 열어 본다. `UserDefaults`와 파일, 데이터베이스에 무엇이 어떤 형태로 남는지 따라가 보자.
+
+### 참고 자료
+
+- OWASP MASTG, [MASTG-KNOW-0108: App Sandbox Directories](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0108/)
+- OWASP MASTG, [MASTG-KNOW-0058: App Signing](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-CODE/MASTG-KNOW-0058/)
+- Apple, [App code signing process in iOS and iPadOS](https://support.apple.com/guide/security/app-code-signing-process-sec7c917bf14/web)
+- Apple, [Security of runtime process in iOS and iPadOS](https://support.apple.com/guide/security/security-of-runtime-process-sec15bfe098e/web)
+- Apple, [Data Protection classes](https://support.apple.com/guide/security/data-protection-classes-secb010e978a/web)
+- Apple, [File System Programming Guide](https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/FileSystemProgrammingGuide/FileSystemOverview/FileSystemOverview.html)

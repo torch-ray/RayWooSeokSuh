@@ -16,7 +16,7 @@ title: "Post title"
 subtitle: "One-line subtitle, ends with a period."
 date: 2026-07-17          # publish date — ASK THE OWNER for today's date; the
                           #   session clock is often stale. Do not guess.
-category: ios             # one of: ios | ai | cs | career | notes
+category: ios             # one of: ios | security | ai | cs | career | notes
 tags: [swift, concurrency]
 draft: false              # optional; drafts are excluded from build
 ---
@@ -82,6 +82,7 @@ Small wording tweaks after publish: apply to the Korean as asked, and **mirror t
 ## Current posts (as of last update, for tone reference)
 
 iOS: `cvpixelbuffer-and-cmtime`, `drop-frames-save-the-screen`, `vision-coordinate-flip`, `diffable-data-source-hashable`
+Security: `code-signing-seals-the-bundle` (first of an OWASP MASTG iOS series)
 AI: `the-harnesses-that-will-disappear`, `llm-scaling-and-world-models`
 CS: `hash-table-empty-slots`
 Career: `talk-is-dropping-frames`
