@@ -1,0 +1,67 @@
+---
+title: "Moving a secret doesn't protect it"
+subtitle: "What UserDefaults, files, and databases leave on disk."
+date: 2026-12-15
+category: security
+tags: [ios, security, masvs, storage, data-protection]
+---
+
+The [previous article](https://www.wooseok.dev/posts/code-signing-seals-the-bundle/) ended at the data container, the part of an iOS app that code signing doesn't cover. This time, let's open it. Most of us have heard that a login token doesn't belong in `UserDefaults`. Does it become safer in a file, or in Core Data? A storage API decides where data goes and what format it takes. Who can read it is a separate decision.
+
+### A token in UserDefaults
+
+I built a small sample app and ran it in the simulator. On launch, it saves a fake token to `UserDefaults`. A plist named after the app's bundle ID appears in the container's `Library/Preferences/` directory. It's a binary plist, so it looks garbled in a text editor, but `plutil -p` prints everything:
+
+```
+$ plutil -p Library/Preferences/dev.sample.lab.plist
+{
+  "accessToken" => "DEFAULTS-SECRET-1234"
+}
+```
+
+Apple's documentation says `UserDefaults` stores information unencrypted and tells developers to keep personal or sensitive data out of it. The file is also included in device backups. That's fine for a theme or a sort order, but not for a token.
+
+### What Data Protection covers
+
+"Unencrypted" needs some unpacking here. On an iPhone with a passcode, Data Protection encrypts the app's files. Unless you choose otherwise, they get `completeUntilFirstUserAuthentication`: unreadable after a reboot until the first unlock, then accessible even when the device locks again. While access is allowed, the system decrypts files automatically, and whoever reads one gets exactly what the app wrote. That's the sense in which the plist is plaintext. The disk is encrypted, but nothing hides the contents of the file itself.
+
+When you write a file yourself, you can pick its protection level. For something only needed while the app is on screen, such as a user's note, `complete` makes it unreadable while the device is locked:
+
+```swift
+try data.write(to: url, options: .completeFileProtection)
+```
+
+Applying the strictest option everywhere isn't the answer, though. An app that logs location in the background can't write to a `complete` file once the screen locks. `completeUnlessOpen`, which lets the app keep using a file it already has open, may suit that log better. The choice depends on whether the file is needed while the device is locked. It isn't designed to stop an attacker who reaches the container on an unlocked device.
+
+### A database is more than one file
+
+Databases don't change the picture much. Core Data commonly stores its data in a SQLite file and adds no encryption of its own. The same goes for using SQLite directly. The data is organized into tables, but anyone with the file can open it using ordinary SQLite tools. And a database is often more than a single file.
+
+In the sample app, I saved two strings to Core Data, deleted one, and saved again. The folder contained `Lab.sqlite`, `Lab.sqlite-wal`, and `Lab.sqlite-shm`. When I copied only `Lab.sqlite` and opened it, the table was empty. When I copied all three, the remaining row appeared. The deleted string no longer showed up in a query, but searching the `-wal` file found it intact.
+
+In WAL mode, SQLite appends changes to the `-wal` file before they reach the main database, and a checkpoint transfers them later. A deletion is another appended change, so the earlier value can linger for a while. An audit that looked only at the `.sqlite` file would have missed both the live data and the deleted data.
+
+Deleted values don't always survive. When I tried a SQLite file without WAL in the same app, the deleted string was gone. SQLite in this environment has `secure_delete` set to `FAST`, which overwrites deleted content with zeros when doing so adds no I/O. SQLite's documentation notes that this setting can still leave traces on freed pages. A successful `DELETE`, then, isn't proof that a value has left the disk. If it must never be recoverable, avoid writing it in plaintext to begin with.
+
+### Where does the key go?
+
+A database with encryption support can help. Realm doesn't encrypt by default, but it will encrypt its file if you supply a 64-byte key. The Realm SDKs were deprecated in September 2024, so maintenance is the first thing to consider before adopting one now. Whichever database you choose, you still have to decide where the key lives. Hardcoding it or putting it in `UserDefaults` is like leaving the key beside the locked box. Even a key stored properly in the Keychain has limits: the app must retrieve it at runtime to use the data, and the MASTG shows how Frida can intercept it at that moment on a jailbroken device.
+
+Firebase Realtime Database keeps its data on a server, so you need to look elsewhere. An app's `GoogleService-Info.plist` reveals project details, but hiding that file wouldn't protect the data. Security Rules, enforced on the server, decide who can read and write. If they're open, someone can read the data without going through the app at all. Turn on disk persistence and synced data is stored on the device too, which means checking both the server rules and the local files.
+
+### Questions to ask before saving
+
+Before choosing an API, ask whether the value needs to stay on the device. If you can fetch it again, not storing it is the simplest option. If it does need to stay, decide whether you need it while the device is locked and set the protection level accordingly. Put small secrets such as tokens and encryption keys in the Keychain. If you encrypt larger data yourself, keep the key somewhere other than beside the data.
+
+The simulator could only take this experiment so far. The sample app saved one file with `complete` protection, and I could still read it straight from the Mac. Seeing how locking changes access requires a real device with a passcode.
+
+Everything here was data the app saved on purpose. Devices also hold data no developer meant to store: app switcher snapshots, words the keyboard remembers, logs nobody removed. The next article follows those traces.
+
+### References
+
+- OWASP MASTG, [File System APIs](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0091/), [UserDefaults](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0093/), [CoreData](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0094/), [Firebase Real-time Databases](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0095/), [Realm Databases](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0096/)
+- Apple, [UserDefaults](https://developer.apple.com/documentation/foundation/userdefaults)
+- Apple, [Encrypting Your App's Files](https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files)
+- SQLite, [Write-Ahead Logging](https://www.sqlite.org/wal.html), [PRAGMA secure_delete](https://www.sqlite.org/pragma.html#pragma_secure_delete)
+- Firebase, [Security Rules](https://firebase.google.com/docs/database/security), [Offline Capabilities](https://firebase.google.com/docs/database/ios/offline-capabilities)
+- Realm, [realm-swift](https://github.com/realm/realm-swift)

@@ -82,7 +82,7 @@ Small wording tweaks after publish: apply to the Korean as asked, and **mirror t
 ## Current posts (as of last update, for tone reference)
 
 iOS: `cvpixelbuffer-and-cmtime`, `drop-frames-save-the-screen`, `vision-coordinate-flip`, `diffable-data-source-hashable`
-Security: `code-signing-seals-the-bundle` (first of an OWASP MASTG iOS series)
+Security: `code-signing-seals-the-bundle`, `storage-apis-dont-protect-data` (OWASP MASTG iOS series)
 AI: `the-harnesses-that-will-disappear`, `llm-scaling-and-world-models`
 CS: `hash-table-empty-slots`
 Career: `talk-is-dropping-frames`
