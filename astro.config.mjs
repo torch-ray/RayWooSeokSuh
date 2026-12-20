@@ -8,7 +8,7 @@ import react from '@astrojs/react';
 
 // https://astro.build/config
 export default defineConfig({
-  site: 'https://wooseok.dev',
+  site: 'https://ray-woo-seok-suh.vercel.app',
   vite: {
     plugins: [tailwindcss()],
   },

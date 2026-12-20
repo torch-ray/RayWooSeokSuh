@@ -6,7 +6,7 @@ category: cs
 tags: [swift, concurrency, threads, memory]
 ---
 
-The [previous article](https://www.wooseok.dev/posts/the-cost-of-switching-work/) explored how Swift Concurrency lets a thread run other work while a task waits. But a function needs to remember things: arguments, intermediate results, and where to continue. If its thread moves on to something else, where does that information stay? This third article in the series follows `async` and `await` through their memory model.
+The [previous article](/posts/the-cost-of-switching-work/) explored how Swift Concurrency lets a thread run other work while a task waits. But a function needs to remember things: arguments, intermediate results, and where to continue. If its thread moves on to something else, where does that information stay? This third article in the series follows `async` and `await` through their memory model.
 
 ### State that outlives the current stack
 

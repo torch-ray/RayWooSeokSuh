@@ -6,7 +6,7 @@ category: security
 tags: [ios, security, masvs, storage, data-protection]
 ---
 
-[지난 글](https://www.wooseok.dev/ko/posts/code-signing-seals-the-bundle/)에서 코드 서명은 번들만 봉인하고, 데이터 컨테이너를 지키는 일은 개발자에게 남는다고 했다. 이번에는 그 컨테이너를 열어 본다. 로그인 토큰을 `UserDefaults`에 넣으면 안 된다는 말은 익숙하다. 그렇다면 파일로 옮기거나 Core Data에 넣으면 안전해질까. 저장 API는 데이터를 어디에 어떤 형식으로 둘지 정한다. 누가 읽을 수 있는지는 따로 정해야 한다.
+[지난 글](/ko/posts/code-signing-seals-the-bundle/)에서 코드 서명은 번들만 봉인하고, 데이터 컨테이너를 지키는 일은 개발자에게 남는다고 했다. 이번에는 그 컨테이너를 열어 본다. 로그인 토큰을 `UserDefaults`에 넣으면 안 된다는 말은 익숙하다. 그렇다면 파일로 옮기거나 Core Data에 넣으면 안전해질까. 저장 API는 데이터를 어디에 어떤 형식으로 둘지 정한다. 누가 읽을 수 있는지는 따로 정해야 한다.
 
 작은 샘플 앱을 만들어 시뮬레이터에서 확인해 봤다. 앱은 실행되자마자 `UserDefaults`에 가짜 토큰을 하나 저장한다. 컨테이너의 `Library/Preferences/`에는 앱의 번들 ID를 이름으로 한 plist가 생긴다. 바이너리 형식이라 텍스트 편집기로 열면 깨져 보이지만, `plutil -p` 한 번이면 내용이 나온다.
 

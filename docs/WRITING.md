@@ -43,6 +43,7 @@ draft: false              # optional; drafts are excluded from build
 ### Both
 
 - Technical accuracy is non-negotiable. The owner will fact-check hard and has caught real errors — verify claims (formulas, API behavior, what Swift actually does) before asserting. When Apple's internal implementation isn't publicly confirmed, hedge honestly ("this family of algorithm", "believed to").
+- Link to other posts on this site with root-relative paths (`/posts/<slug>/`, `/ko/posts/<slug>/`), never an absolute domain. The site lives at `ray-woo-seok-suh.vercel.app`; `wooseok.dev` is **not** the owner's domain.
 - `### References` at the end: real sources, markdown links. Primary sources (Apple docs, papers) over blog roundups where possible.
 - Category labels render mixed-case (`iOS`, not `IOS`) — the label map handles it; don't uppercase category text in components.
 

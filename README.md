@@ -1,6 +1,6 @@
 # RayWooSeokSuh
 
-Personal site (wooseok.dev) — blog and career page. Built with Astro.
+Personal site (ray-woo-seok-suh.vercel.app) — blog and career page. Built with Astro.
 
 ## Develop
 

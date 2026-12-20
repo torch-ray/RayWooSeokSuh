@@ -8,7 +8,7 @@ export async function GET(context: APIContext) {
   return rss({
     title: 'Ray Suh (한국어)',
     description: 'iOS, AI, CS — 작업하면서 정리하는 글들.',
-    site: context.site ?? 'https://wooseok.dev',
+    site: context.site ?? 'https://ray-woo-seok-suh.vercel.app',
     items: posts.map((post) => ({
       title: post.data.title,
       description: post.data.subtitle ?? '',

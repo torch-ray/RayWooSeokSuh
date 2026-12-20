@@ -1,4 +1,4 @@
-# RayWooSeokSuh — wooseok.dev
+# RayWooSeokSuh — ray-woo-seok-suh.vercel.app
 
 Personal site for **Ray WooSeok Suh** (iOS engineer). Blog-first, English default with a Korean toggle, Apple-leaning minimal design. Built with Astro, deployed to Vercel.
 
