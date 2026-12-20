@@ -1,0 +1,74 @@
+---
+title: "저장한 적 없는 데이터가 남는 곳"
+subtitle: "스냅샷, 키보드, 클립보드, 로그가 만드는 사본."
+date: 2026-12-20
+category: security
+tags: [ios, security, masvs, privacy, logging]
+---
+
+[지난 글](/ko/posts/storage-apis-dont-protect-data/)에서는 앱이 일부러 저장한 데이터를 따라갔다. 토큰을 Keychain으로 옮기고 파일마다 보호 수준을 정했다고 하자. 그래도 화면에 띄운 계좌번호는 이미지로 남을 수 있고, 디버깅하려고 찍은 값은 로그에 남을 수 있다. 앱에는 저장하는 코드가 한 줄도 없는데 말이다. 편의를 위해 시스템이 만드는 사본까지 살펴야 데이터가 어디에 있는지 안다고 말할 수 있다.
+
+가장 눈에 띄는 사본은 앱 전환 화면에 있다. 앱이 백그라운드로 가면 UIKit은 현재 화면을 찍어 둔다. 앱 전환 화면에 보여 주고, 앱으로 돌아올 때도 잠깐 사용한다. 화면에 가짜 번호를 띄운 샘플 앱을 시뮬레이터에서 실행한 뒤 설정 앱으로 넘어가 봤다. 앱 컨테이너의 `Library/SplashBoard/Snapshots/`에 `.ktx` 이미지가 생겼고, PNG로 변환하니 번호가 그대로 읽혔다.
+
+Apple은 백그라운드로 들어갈 때 화면에서 민감한 정보를 치우라고 안내한다. 스냅샷은 `sceneDidEnterBackground`가 끝난 직후에 찍히므로, 이 메서드 안에서 화면을 가리면 된다.
+
+```swift
+func sceneDidEnterBackground(_ scene: UIScene) {
+    guard let window else { return }
+    let cover = UIView(frame: window.bounds)
+    cover.backgroundColor = .systemBackground
+    window.addSubview(cover)
+    self.cover = cover
+}
+
+func sceneWillEnterForeground(_ scene: UIScene) {
+    cover?.removeFromSuperview()
+    cover = nil
+}
+```
+
+샘플 앱에서 단색 뷰로 화면을 가리고 다시 해 보니, 저장된 이미지에는 파란 화면만 남았다. 여기서는 애니메이션을 넣지 않는 편이 안전하다. 메서드가 끝난 뒤에도 가림용 뷰가 서서히 나타나는 중이라면 그 아래 내용이 함께 찍힐 수 있다.
+
+화면에 보이는 값은 입력하는 동안에도 노출된다. 비밀번호 필드에 `isSecureTextEntry`를 켜거나 SwiftUI의 `SecureField`를 쓰면 글자가 점으로 가려지고 복사도 막힌다. MASTG는 이 설정이 키보드의 텍스트 캐싱도 끈다고 설명한다. iOS 키보드는 자동 수정을 위해 사용자가 입력한 낯선 단어를 추적하는데, 그 기록은 앱 컨테이너가 아니라 시스템의 키보드 디렉터리에 쌓인다. 앱이 나중에 찾아 지울 수 없는 자리다.
+
+모든 민감한 값을 점으로 가릴 수는 없다. 이름이나 집 주소는 사용자가 입력하면서 눈으로 확인해야 한다. 이런 필드라면 적어도 `autocorrectionType`을 `.no`로 두어 자동 수정 대상에서 뺀다. 기본값은 대부분의 입력 방식에서 자동 수정을 켜므로, 아무것도 지정하지 않은 필드는 켜진 쪽이라고 봐야 한다. 게임 엔진처럼 입력창을 직접 그리는 환경이라면 이런 보호가 따라오지 않으니 따로 만들어야 한다.
+
+사용자가 '복사' 버튼을 누르면 사본은 앱 밖으로 나간다. `UIPasteboard.general`은 시스템 전체가 함께 쓰는 공간이다. 내용은 기기를 재시동하거나 앱을 지워도 남고, 같은 iCloud 계정을 쓰는 근처 기기로도 전달된다. iOS 16부터는 다른 앱이 코드로 내용을 읽으려 하면 사용자에게 허락을 묻는다. 예전보다 몰래 읽기는 어려워졌지만, 사용자가 엉뚱한 곳에 붙여넣는 일까지 막아 주지는 않는다.
+
+복사 기능이 꼭 필요하다면 사본의 범위와 수명을 정할 수 있다.
+
+```swift
+UIPasteboard.general.setItems(
+    [[UTType.utf8PlainText.identifier: code]],
+    options: [
+        .localOnly: true,
+        .expirationDate: Date().addingTimeInterval(60)
+    ]
+)
+```
+
+`localOnly`는 다른 기기로 넘어가지 않게 하고, `expirationDate`는 정한 시각에 항목을 지운다. 만료 시간을 6초로 줄여 시험했더니 값은 6초 뒤에 사라졌다. 일회용 코드라면 코드의 유효 시간에 맞추는 것이 자연스럽다.
+
+앞의 세 가지가 시스템의 편의 기능이라면 로그는 개발자가 직접 남기는 흔적이다. 문제는 저장한다고 의식하지 않는다는 데 있다. 서버 응답을 확인하려고 잠깐 넣은 한 줄에 토큰이 들어 있을 수 있다. Apple의 `Logger`는 메시지에 끼워 넣은 문자열을 기본으로 가린다. 같은 값을 여러 방식으로 기록하고 Mac에서 로그를 읽어 봤다.
+
+```
+default=<private>
+public=LOG-SECRET-1234
+hash=<mask.hash: 'aPZ8EEzBOC+QYq12+3HQZQ=='>
+int=987654
+```
+
+문자열은 가려졌지만 정수는 그대로 나왔다. 숫자와 불리언은 기본적으로 가리지 않기 때문이다. 회원 번호를 `Int`로 다루는 앱이라면 `privacy: .private`을 직접 붙여야 한다. 여러 로그가 같은 사용자의 것인지 추적해야 할 때는 원래 값 대신 해시를 남기는 `.private(mask: .hash)`를 쓸 수 있다.
+
+같은 코드를 시뮬레이터에서 돌리면 결과가 달랐다. `private`으로 표시한 값까지 모두 원문으로 나왔다. 시뮬레이터만 본 사람은 가림 처리가 고장 났다고 생각하기 쉽고, 반대로 원문이 보이는 것을 당연하게 여겨 `public`이 잘못 붙은 줄을 지나칠 수도 있다. 로그가 제대로 가려지는지는 실제 기기에서 확인해야 한다. 그리고 `Logger`의 보호는 `Logger`를 거친 값에만 적용된다. 네트워크 라이브러리의 상세 로그나 크래시 수집 도구가 요청 헤더를 따로 보관한다면, 그쪽 설정은 별도로 살펴야 한다.
+
+네 가지 흔적은 생기는 이유가 서로 다르지만 점검하는 방법은 비슷하다. 민감한 값 하나를 골라 눈에 띄는 가짜 값으로 바꾸고, 평소처럼 앱을 쓴다. 입력하고, 복사하고, 다른 앱에 다녀온다. 그다음 컨테이너와 로그에서 그 값을 찾아본다. 다만 스냅샷은 이미지라서 문자열 검색에 걸리지 않으니 직접 열어 봐야 한다.
+
+지난 글의 질문은 "이 값을 어디에 저장할까"였다. 이번에는 질문이 하나 앞으로 당겨진다. 이 값을 화면에 띄우고, 입력받고, 복사하게 하고, 기록할 때마다 사본이 하나씩 생긴다. 줄이기 가장 쉬운 사본은 애초에 만들지 않은 사본이다. 다음 글에서는 이 데이터가 백업을 통해 기기 밖으로 나가는 길과, 앱이 실행되는 동안 메모리에 머무는 모습을 살펴보자.
+
+### 참고 자료
+
+- OWASP MASTG, [Screenshots](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0099/), [Keyboard Cache](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0100/), [Logs](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0101/), [Pasteboard](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-PLATFORM/MASTG-KNOW-0083/), [Text Input Field Masking](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-PLATFORM/MASTG-KNOW-0121/)
+- Apple, [Preparing your UI to run in the background](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)
+- Apple, [UIPasteboard](https://developer.apple.com/documentation/uikit/uipasteboard), [UIPasteControl](https://developer.apple.com/documentation/uikit/uipastecontrol)
+- Apple, [Generating Log Messages from Your Code](https://developer.apple.com/documentation/os/generating-log-messages-from-your-code)

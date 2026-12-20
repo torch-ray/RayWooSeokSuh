@@ -1,0 +1,84 @@
+---
+title: "The copies your app never meant to make"
+subtitle: "How snapshots, keyboards, the clipboard, and logs hold on to data."
+date: 2026-12-20
+category: security
+tags: [ios, security, masvs, privacy, logging]
+---
+
+The [previous article](/posts/storage-apis-dont-protect-data/) followed the data an app saves on purpose. Suppose you've since moved your tokens to the Keychain and chosen a protection level for every file. An account number on screen can still end up in an image, and a value you printed while debugging can still end up in a log, even though nothing in your code says "save." To know where your data is, you also have to look at the copies made for convenience.
+
+### The picture in the app switcher
+
+When an app goes to the background, UIKit takes a snapshot of its current screen. The system shows that image in the app switcher and, briefly, when the app returns. I put a fake number on screen in a sample app, ran it in the simulator, and switched to Settings. A `.ktx` image appeared under `Library/SplashBoard/Snapshots/` in the app's container. Once I converted it to PNG, the number was perfectly readable.
+
+Apple tells developers to remove sensitive information from their views when entering the background. The snapshot is taken shortly after `sceneDidEnterBackground` returns, so that method is the place to hide the screen:
+
+```swift
+func sceneDidEnterBackground(_ scene: UIScene) {
+    guard let window else { return }
+    let cover = UIView(frame: window.bounds)
+    cover.backgroundColor = .systemBackground
+    window.addSubview(cover)
+    self.cover = cover
+}
+
+func sceneWillEnterForeground(_ scene: UIScene) {
+    cover?.removeFromSuperview()
+    cover = nil
+}
+```
+
+I tried it with a solid blue view, and the saved image showed nothing but blue. It's safer not to animate this. If the cover is still fading in when the method returns, the content beneath it could be captured too.
+
+### What the keyboard picks up
+
+Values are exposed while they're being typed, too. Turning on `isSecureTextEntry` for a password field, or using `SecureField` in SwiftUI, replaces the characters with dots and disables copying. According to the MASTG, it also disables text caching. The iOS keyboard tracks unfamiliar words to support autocorrection, and it keeps them in a system keyboard directory rather than your app's container. Your app can't go back later and clean them up.
+
+You can't turn every sensitive value into dots. People need to see a name or a home address as they type it. For fields like these, at least set `autocorrectionType` to `.no`. The default enables autocorrection for most input methods, so assume it's on wherever you haven't said otherwise. If your app draws its own text inputs, as game engines often do, it inherits none of this protection and has to provide its own.
+
+### A copy that leaves the app
+
+When someone taps Copy, the data leaves your app. `UIPasteboard.general` is shared across the whole system. Its contents survive a restart, and even the removal of the app, and they transfer to nearby devices on the same iCloud account. Since iOS 16, an app that reads another app's content from code triggers a prompt asking the user for permission. Quiet snooping is harder than it used to be, but nothing stops someone from pasting into the wrong place.
+
+If you do need a copy button, you can limit how far the copy travels and how long it lasts:
+
+```swift
+UIPasteboard.general.setItems(
+    [[UTType.utf8PlainText.identifier: code]],
+    options: [
+        .localOnly: true,
+        .expirationDate: Date().addingTimeInterval(60)
+    ]
+)
+```
+
+`localOnly` keeps the item off other devices, and `expirationDate` removes it at the time you set. When I shortened the lifetime to six seconds, the value was gone six seconds later. For a one-time code, matching the code's own lifetime is a sensible choice.
+
+### Logs remember what you were debugging
+
+The first three come from system conveniences. Logs are traces developers leave themselves, usually without thinking of it as storage. One line added to inspect a server response might contain a token. Apple's `Logger` redacts interpolated strings by default. I logged values in several ways and read the results back on a Mac:
+
+```
+default=<private>
+public=LOG-SECRET-1234
+hash=<mask.hash: 'aPZ8EEzBOC+QYq12+3HQZQ=='>
+int=987654
+```
+
+The string was hidden, but the integer wasn't. Numbers and Booleans aren't redacted by default, so an app that keeps member IDs as `Int` has to add `privacy: .private` itself. When you need to tell whether several messages concern the same user, `.private(mask: .hash)` records a hash instead of the value.
+
+The same code behaved differently in the simulator, where every value appeared in full, including those marked `private`. Looking only there, you might conclude that redaction is broken. Or you might get so used to seeing raw values that you miss a line mistakenly marked `public`. Check redaction on a real device. And remember that `Logger` protects only what passes through `Logger`. If a networking library's verbose mode or a crash reporter keeps request headers of its own, that needs a separate look.
+
+### Follow one fake value
+
+These traces have different causes, but you can look for them in much the same way. Pick one sensitive value, replace it with a fake that's easy to spot, and use the app normally. Type it, copy it, switch to another app and back. Then search the container and the logs for it. Snapshots are images, so a text search won't find them; you have to open those yourself.
+
+Last time, the question was where to store a value. This time it comes one step earlier. Each time you display it, accept it as input, let someone copy it, or log it, you may be making another copy. The easiest copy to protect is the one you never make. Next, we'll look at how data leaves the device through backups, and how it lingers in memory while the app is running.
+
+### References
+
+- OWASP MASTG, [Screenshots](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0099/), [Keyboard Cache](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0100/), [Logs](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-STORAGE/MASTG-KNOW-0101/), [Pasteboard](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-PLATFORM/MASTG-KNOW-0083/), [Text Input Field Masking](https://mas.owasp.org/MASTG/knowledge/ios/MASVS-PLATFORM/MASTG-KNOW-0121/)
+- Apple, [Preparing your UI to run in the background](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)
+- Apple, [UIPasteboard](https://developer.apple.com/documentation/uikit/uipasteboard), [UIPasteControl](https://developer.apple.com/documentation/uikit/uipastecontrol)
+- Apple, [Generating Log Messages from Your Code](https://developer.apple.com/documentation/os/generating-log-messages-from-your-code)
